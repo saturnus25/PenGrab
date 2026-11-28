@@ -35,6 +35,8 @@ Ejecuta este comando en **Windows PowerShell 5.1** o **PowerShell 7** para insta
 
 La ventana de instalación muestra la carpeta recomendada, `%LOCALAPPDATA%\Programs\PenGrab`. Pulsa **Install** para usarla o **Browse** para elegir o crear otra carpeta. **Cancel** cierra el instalador. Usa `-InstallPath` para indicar una ruta absoluta o `-ChoosePath` para abrir directamente el selector de carpetas.
 
+La ventana indica si la carpeta está lista o si ya contiene PenGrab. Si eliges una carpeta con otros archivos, cierra el cuadro de error y vuelve a **Browse** para elegir una carpeta propia para PenGrab.
+
 ### 🪄 Abrir una sesión temporal
 
 ~~~powershell
@@ -43,7 +45,7 @@ La ventana de instalación muestra la carpeta recomendada, `%LOCALAPPDATA%\Progr
 
 El bootstrap se ejecuta en memoria, extrae los archivos de la aplicación a una carpeta temporal y los elimina al cerrar la sesión.
 
-Los dos scripts comprueban la firma del manifiesto, el tamaño y el SHA-256 del ZIP. Puedes revisar los scripts en [GitHub Releases](https://github.com/saturnus25/PenGrab/releases/latest) antes de ejecutarlos. Para usar un paquete firmado local, pasa `-ReleaseDirectory` al script descargado.
+Los dos scripts comprueban la firma del manifiesto, el tamaño y el SHA-256 del ZIP. Puedes revisar los scripts en [GitHub Releases](https://github.com/saturnus25/PenGrab/releases/latest) antes de ejecutarlos. Desde una copia del repositorio, ejecuta `.\install.ps1` para instalar la última versión firmada. Para usar un paquete firmado local, pasa `-ReleaseDirectory`.
 
 ## Controles
 

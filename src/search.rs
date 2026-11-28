@@ -2,6 +2,11 @@ use crate::catalog::{Catalog, Language, search_text};
 use std::{cmp::Reverse, ops::Range};
 use unicode_normalization::char::is_combining_mark;
 
+const ALIAS_WEIGHT: u16 = 2;
+const DESCRIPTION_WEIGHT: u16 = 38;
+const CATEGORY_PATH_WEIGHT: u16 = 44;
+const PHRASE_MATCH_MAX_WEIGHT: u16 = 8;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
     Category(usize),
@@ -34,7 +39,7 @@ pub fn find(catalog: &Catalog, language: Language, input: &str) -> Vec<Match> {
             category
                 .aliases
                 .iter()
-                .map(|alias| (alias.as_str(), 2, true)),
+                .map(|alias| (alias.as_str(), ALIAS_WEIGHT, true)),
         );
         if let Some(hit) = rank(Target::Category(index), title, &fields, &terms) {
             results.push(hit);
@@ -45,10 +50,14 @@ pub fn find(catalog: &Catalog, language: Language, input: &str) -> Vec<Match> {
         let mut fields = vec![
             (tool.id.as_str(), 5, true),
             (tool.winget_id.as_deref().unwrap_or_default(), 7, false),
-            (tool.description.get(language), 38, false),
-            (path.as_str(), 44, false),
+            (tool.description.get(language), DESCRIPTION_WEIGHT, false),
+            (path.as_str(), CATEGORY_PATH_WEIGHT, false),
         ];
-        fields.extend(tool.aliases.iter().map(|alias| (alias.as_str(), 2, true)));
+        fields.extend(
+            tool.aliases
+                .iter()
+                .map(|alias| (alias.as_str(), ALIAS_WEIGHT, true)),
+        );
         if let Some(hit) = rank(Target::Tool(index), &tool.name, &fields, &terms) {
             results.push(hit);
         }
@@ -92,7 +101,7 @@ fn rank(
             .into_iter()
             .chain(fields.iter().copied())
             .enumerate()
-            .filter(|(_, (_, weight, _))| *weight < 38 || term.chars().count() >= 3)
+            .filter(|(_, (_, weight, _))| *weight < DESCRIPTION_WEIGHT || term.chars().count() >= 3)
             .filter_map(|(field, (text, weight, fuzzy))| {
                 let (cost, range, word) = best_word(text, term, fuzzy)?;
                 Some((cost + weight, (field == 0).then_some(range), word))
@@ -116,7 +125,7 @@ fn rank(
         0
     } else if fields
         .iter()
-        .any(|(text, weight, _)| *weight <= 8 && exact_phrase(text))
+        .any(|(text, weight, _)| *weight <= PHRASE_MATCH_MAX_WEIGHT && exact_phrase(text))
     {
         1
     } else {

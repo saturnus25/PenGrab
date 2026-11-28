@@ -21,7 +21,7 @@ Use Windows PowerShell 5.1 or PowerShell 7 on Windows x64. Pass explicit catalog
 | `-ChoosePath` | Opens the native folder picker as the interactive setup window appears. Omit this in unattended requests or when passing `-InstallPath`. |
 | `-ReleaseDirectory` | Absolute path to a local directory containing the signed manifest, signature and archive. Without this parameter the installer uses the official release channel. |
 | `-Version` | Exact version `major.minor.patch` without `v`. Defaults to the latest signed release. |
-| `-PublicKeyPath` | Absolute path to an independently trusted RSA public key for the repository script. The release scripts carry the embedded public key. |
+| `-PublicKeyPath` | Optional absolute path to an independently trusted RSA public key for a bundle signed with a different key. The repository installer and release scripts already embed the public key for their release channel. |
 | `-ToolId` | Array of exact tool IDs, such as `@('doggo','exiftool')`. |
 | `-CategoryId` | Array of exact category IDs, such as `@('Networking.Dns')`. |
 | `-PackageAction` | `Install` by default. Use `Upgrade` to check for and apply updates to the selected packages. |

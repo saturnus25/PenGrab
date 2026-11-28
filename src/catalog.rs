@@ -94,17 +94,22 @@ impl Tool {
             .or(self.publisher_project.as_deref())
     }
 
-    pub fn winget_install_command(&self) -> Option<String> {
+    pub fn winget_package_id(&self) -> Option<&str> {
         let id = self.winget_id.as_deref()?;
         if id.starts_with(|ch: char| ch.is_ascii_alphanumeric())
             && id
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
         {
-            Some(format!("winget install --id {id} --exact --source winget"))
+            Some(id)
         } else {
             None
         }
+    }
+
+    pub fn winget_install_command(&self) -> Option<String> {
+        let id = self.winget_package_id()?;
+        Some(format!("winget install --id {id} --exact --source winget"))
     }
 }
 
@@ -115,6 +120,7 @@ pub struct Catalog {
     roots: Vec<usize>,
     tool_categories: Vec<usize>,
     category_lookup: HashMap<String, usize>,
+    tool_lookup: HashMap<String, usize>,
 }
 
 impl Catalog {
@@ -142,6 +148,7 @@ impl Catalog {
             roots: Vec::new(),
             tool_categories: Vec::with_capacity(tools.len()),
             category_lookup: HashMap::new(),
+            tool_lookup: HashMap::with_capacity(tools.len()),
             tools,
         };
         for entry in categories {
@@ -149,20 +156,16 @@ impl Catalog {
             catalog.roots.push(index);
         }
 
-        let mut seen = HashSet::new();
         for (index, tool) in catalog.tools.iter().enumerate() {
             let fields = [&tool.id, &tool.name, &tool.description.en];
-            if fields
-                .iter()
-                .any(|value| value.trim().is_empty() || value.chars().any(char::is_control))
-            {
+            if fields.iter().any(|value| !valid_catalog_text(value)) {
                 return Err(format!(
                     "tools.json: invalid id, name or English description for entry {}",
                     index + 1
                 )
                 .into());
             }
-            if !seen.insert(tool.id.as_str()) {
+            if catalog.tool_lookup.insert(tool.id.clone(), index).is_some() {
                 return Err(format!("tools.json: duplicate tool id '{}'", tool.id).into());
             }
             for url in tool
@@ -170,12 +173,7 @@ impl Catalog {
                 .iter()
                 .chain(&tool.publisher_project)
             {
-                if url.strip_prefix("https://").is_some_and(|rest| {
-                    rest.starts_with(|ch: char| ch.is_ascii_alphanumeric())
-                        && rest.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&()*+;=%".contains(&byte)
-                        })
-                }) {
+                if valid_publisher_url(url) {
                     continue;
                 }
                 return Err(format!(
@@ -202,11 +200,7 @@ impl Catalog {
     }
 
     fn add_category(&mut self, entry: CategoryInput, parent: Option<usize>) -> AppResult<usize> {
-        if entry.id.trim().is_empty()
-            || entry.id.chars().any(char::is_control)
-            || entry.name.en.trim().is_empty()
-            || entry.name.en.chars().any(char::is_control)
-        {
+        if !valid_catalog_text(&entry.id) || !valid_catalog_text(&entry.name.en) {
             return Err("categories.json: each category needs a valid id and English name".into());
         }
         if entry
@@ -260,6 +254,10 @@ impl Catalog {
         self.category_lookup.get(id).copied()
     }
 
+    pub fn tool_index(&self, id: &str) -> Option<usize> {
+        self.tool_lookup.get(id).copied()
+    }
+
     pub fn branch(&self, category: Option<usize>) -> &[usize] {
         category.map_or(&self.all, |index| &self.categories[index].tools)
     }
@@ -268,14 +266,15 @@ impl Catalog {
         self.tool_categories[index]
     }
 
+    pub fn ancestors(&self, category: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(Some(category), |&index| self.categories[index].parent)
+    }
+
     pub fn category_line(&self, tool: usize, language: Language) -> String {
-        let mut parts = Vec::new();
-        let mut node = Some(self.tool_categories[tool]);
-        while let Some(index) = node {
-            let category = &self.categories[index];
-            parts.push(category.name.get(language));
-            node = category.parent;
-        }
+        let mut parts: Vec<_> = self
+            .ancestors(self.tool_category(tool))
+            .map(|index| self.categories[index].name.get(language))
+            .collect();
         parts.reverse();
         parts.join(" / ")
     }
@@ -323,6 +322,19 @@ impl Catalog {
             .iter()
             .all(|word| haystack.contains(word) || aliases.iter().any(|alias| alias.contains(word)))
     }
+}
+
+fn valid_catalog_text(text: &str) -> bool {
+    !text.trim().is_empty() && !text.chars().any(char::is_control)
+}
+
+fn valid_publisher_url(url: &str) -> bool {
+    url.strip_prefix("https://").is_some_and(|rest| {
+        rest.starts_with(|ch: char| ch.is_ascii_alphanumeric())
+            && rest.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&()*+;=%".contains(&byte)
+            })
+    })
 }
 
 pub fn search_text(text: &str) -> String {

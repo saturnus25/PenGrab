@@ -1,9 +1,9 @@
-use crate::{catalog::Catalog, packages, terminal::clean_text};
+use crate::{catalog::Catalog, packages, process::background_command, terminal::clean_text};
 use serde::Serialize;
 use std::{
     collections::HashSet,
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
+    path::PathBuf,
+    process::Stdio,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -106,9 +106,7 @@ pub fn selected(
     let mut indices = HashSet::new();
     for id in tools {
         let index = catalog
-            .tools
-            .iter()
-            .position(|tool| &tool.id == id)
+            .tool_index(id)
             .ok_or_else(|| format!("Unknown tool ID: {id}"))?;
         indices.insert(index);
     }
@@ -131,10 +129,7 @@ pub fn entries(catalog: &Catalog, indices: &HashSet<usize>) -> Vec<Entry> {
         .enumerate()
         .filter(|(index, _)| indices.contains(index))
         .map(|(_, tool)| {
-            let winget_id = tool
-                .winget_id
-                .clone()
-                .filter(|_| tool.winget_install_command().is_some());
+            let winget_id = tool.winget_package_id().map(str::to_owned);
             Entry {
                 id: tool.id.clone(),
                 name: tool.name.clone(),
@@ -272,71 +267,75 @@ pub fn run(
         };
         let package_key = id.to_ascii_lowercase();
         let installed = inventory.get(&package_key);
-        match settings.operation {
-            Operation::Install if installed.is_some() => {
-                entry.status = Status::AlreadyInstalled;
-                entry.version = installed.cloned();
-                progress(index, entry);
-                continue;
+        let skip = match (settings.operation, installed, &updates) {
+            (Operation::Install, Some(_), _) => Some(Status::AlreadyInstalled),
+            (Operation::Upgrade, Some(_), Some(Ok(available)))
+                if available.contains_key(&package_key) =>
+            {
+                None
             }
-            Operation::Upgrade => match &updates {
-                Some(Ok(available))
-                    if installed.is_some() && available.contains_key(&package_key) => {}
-                Some(Ok(_)) => {
-                    entry.status = if installed.is_some() {
-                        Status::NoUpdate
-                    } else {
-                        Status::NotInstalled
-                    };
-                    entry.version = installed.cloned();
-                    progress(index, entry);
-                    continue;
-                }
-                _ => {
-                    entry.status = Status::Failed;
-                    entry.detail = Some("Available updates could not be read.".into());
-                    progress(index, entry);
-                    continue;
-                }
-            },
-            Operation::Install => {}
+            (Operation::Upgrade, Some(_), Some(Ok(_))) => Some(Status::NoUpdate),
+            (Operation::Upgrade, None, Some(Ok(_))) => Some(Status::NotInstalled),
+            (Operation::Upgrade, _, _) => {
+                entry.detail = Some("Available updates could not be read.".into());
+                Some(Status::Failed)
+            }
+            (Operation::Install, None, _) => None,
+        };
+        if let Some(status) = skip {
+            entry.status = status;
+            if status != Status::Failed {
+                entry.version = installed.cloned();
+            }
+            progress(index, entry);
+            continue;
         }
         entry.status = Status::Running;
         progress(index, entry);
-        match invoke(settings, id) {
-            Ok(output) => {
-                entry.exit_code = output.status.code();
-                if output.status.success() {
-                    let ids = HashSet::from([package_key.clone()]);
-                    entry.version = packages::installed(&ids, &inventory_cancel)
-                        .ok()
-                        .and_then(|mut versions| versions.remove(&package_key));
-                    entry.status = if entry
-                        .version
-                        .as_ref()
-                        .is_some_and(|after| Some(after) != installed)
-                    {
-                        Status::Verified
-                    } else {
-                        Status::Unverified
-                    };
-                } else {
-                    entry.status = Status::Failed;
-                    entry.detail =
-                        last_message(&output.stderr).or_else(|| last_message(&output.stdout));
-                }
-            }
-            Err(error) => {
-                entry.status = Status::Failed;
-                entry.detail = Some(error.to_string());
-            }
-        }
+        let result = invoke(settings, id);
+        record_result(entry, result, package_key, installed, &inventory_cancel);
         progress(index, entry);
     }
 }
 
+fn record_result(
+    entry: &mut Entry,
+    result: std::io::Result<std::process::Output>,
+    package_key: String,
+    previous: Option<&String>,
+    cancel: &AtomicBool,
+) {
+    entry.status = Status::Failed;
+    let output = match result {
+        Ok(output) => output,
+        Err(error) => {
+            entry.detail = Some(error.to_string());
+            return;
+        }
+    };
+    entry.exit_code = output.status.code();
+    if !output.status.success() {
+        entry.detail = last_message(&output.stderr).or_else(|| last_message(&output.stdout));
+        return;
+    }
+
+    let ids = HashSet::from([package_key.clone()]);
+    entry.version = packages::installed(&ids, cancel)
+        .ok()
+        .and_then(|mut versions| versions.remove(&package_key));
+    entry.status = if entry
+        .version
+        .as_ref()
+        .is_some_and(|after| Some(after) != previous)
+    {
+        Status::Verified
+    } else {
+        Status::Unverified
+    };
+}
+
 fn invoke(settings: &Settings, id: &str) -> std::io::Result<std::process::Output> {
-    let mut command = Command::new("winget.exe");
+    let mut command = background_command("winget.exe");
     command
         .args([
             settings.operation.verb(),
@@ -362,12 +361,7 @@ fn invoke(settings: &Settings, id: &str) -> std::io::Result<std::process::Output
         command.arg("--no-upgrade");
     }
     if let Some(path) = &settings.location {
-        command.arg("--location").arg(Path::new(path));
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
+        command.arg("--location").arg(path);
     }
     command.output()
 }

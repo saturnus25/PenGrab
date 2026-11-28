@@ -1,7 +1,8 @@
+use crate::process::background_command;
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Read, Seek, SeekFrom},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -223,17 +224,12 @@ fn parse_updates(output: &str, ids: &HashSet<String>) -> Updates {
 fn run(args: &[&str], timeout: Duration, cancel: &AtomicBool) -> Result<String, CheckError> {
     // A regular file keeps a large WinGet table from blocking on a full pipe.
     let mut output = tempfile::tempfile().map_err(|_| CheckError::Failed)?;
-    let mut command = Command::new("winget.exe");
+    let mut command = background_command("winget.exe");
     command
         .args(args)
         .stdin(Stdio::null())
         .stdout(output.try_clone().map_err(|_| CheckError::Failed)?)
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
     let mut child = command.spawn().map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => CheckError::Missing,
         _ => CheckError::Failed,

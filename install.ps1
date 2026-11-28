@@ -20,15 +20,15 @@ param(
     [string] $ResultPath
 )
 $ErrorActionPreference = 'Stop'
-$embeddedKey = '@@PENGRAB_RELEASE_KEY@@'
+# Public verification key for the official release channel.
+$embeddedKey = '<RSAKeyValue><Modulus>mrbXtPutmZGP6cjs1+uZHFsocGidEADFOgIAXrHH+h1gZ9/nya6mz5jTa0GFkL/B1FwLW23Y51RJLsUp4ZvqTkCumlQ5ch/b4NgGMNHBIU6VUlIT8213dTcPam5rGvISDIyHDChXrhYxi9nR6RjNaigAaHhO25r/HqIh51StkBtaieme/byrWQDNrBCOi3v3UcBf1YDin9kgMaEuLhQ6n04CGCP1QFO9B0+SY1aUWqKDeR7qVWEFcs8D1fc9fowJFkJH8ePAQimBZlT8UMovhruW08nF5+wk/3fD31j37FTSok1en6WKVYmVSghSAhAZiG3kaHziW1zFaVArsj82EMsfw9umkrnoLKPsCi3PWoXRUTei/RiHhjhOQn9u4wfA82FalAHQic7Ku0NmbUpOZmF5FiJIsSgahLzF8TO76CEjvOUmHrZ05pKfa/xfjUi32esjiIPdgqpRT0GHbS4WLwVdc4AfEvrAI9n2j21FSRh9Shf6HkFQU4oQPvcXhcrt</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'
 $repository = 'https://github.com/saturnus25/PenGrab/releases'
 $installerText = $MyInvocation.MyCommand.ScriptBlock.Ast.Extent.Text
 $fromFile = $MyInvocation.MyCommand.CommandType -eq [Management.Automation.CommandTypes]::ExternalScript
 $script:resultCode = 5
-$oldTls = [Net.ServicePointManager]::SecurityProtocol
-$work = $null
 $verifiedResultPath = $null
 $selection = @($ToolId).Count + @($CategoryId).Count -gt 0
+$allowPrompts = -not ($NonInteractive -or $DryRun -or $Confirmed)
 $report = [ordered]@{ schemaVersion = 1; mode = $Mode.ToLowerInvariant(); outcome = 'complete' }
 
 function Stop-PenGrab {
@@ -53,9 +53,11 @@ if (-not [Environment]::UserInteractive) { exit 1 }
 Add-Type -AssemblyName System.Windows.Forms
 [Windows.Forms.Application]::EnableVisualStyles()
 
+@@DESTINATION_CHECKS@@
+
 $form = New-Object Windows.Forms.Form -Property @{
     Text = 'Install PenGrab'
-    ClientSize = [Drawing.Size]::new(560, 148)
+    ClientSize = [Drawing.Size]::new(560, 176)
     AutoScaleMode = 'Dpi'
     AutoScaleDimensions = [Drawing.SizeF]::new(96, 96)
     StartPosition = 'CenterScreen'
@@ -85,45 +87,100 @@ $browse = New-Object Windows.Forms.Button -Property @{
 }
 $install = New-Object Windows.Forms.Button -Property @{
     Text = '&Install'
-    Location = [Drawing.Point]::new(344, 105)
+    Location = [Drawing.Point]::new(344, 133)
     Size = [Drawing.Size]::new(96, 28)
-    DialogResult = 'OK'
     TabIndex = 2
 }
 $cancel = New-Object Windows.Forms.Button -Property @{
     Text = 'Cancel'
-    Location = [Drawing.Point]::new(446, 105)
+    Location = [Drawing.Point]::new(446, 133)
     Size = [Drawing.Size]::new(96, 28)
     DialogResult = 'Cancel'
     TabIndex = 3
 }
-$form.Controls.AddRange(@($label, $folder, $browse, $install, $cancel))
+$status = New-Object Windows.Forms.Label -Property @{
+    Location = [Drawing.Point]::new(18, 85)
+    Size = [Drawing.Size]::new(524, 36)
+}
+$form.Controls.AddRange(@($label, $folder, $browse, $status, $install, $cancel))
 $form.AcceptButton = $install
 $form.CancelButton = $cancel
+
+function Update-DestinationStatus {
+    param([switch] $ShowError)
+    $folder.Tag = $null
+    $install.Text = '&Install'
+    try {
+        $destination = Get-InstallDestination -Destination $folder.Text -Preflight
+        $install.Enabled = $destination.Code -eq 0
+        if ($destination.Version) {
+            $install.Text = '&Continue'
+            $status.Text = if ($destination.Version -eq '0.0.0') {
+                'An existing portable PenGrab copy was found. Your preferences will be kept.'
+            } else {
+                "PenGrab $($destination.Version) is installed here. Your preferences will be kept."
+            }
+        } elseif ($destination.Occupied) {
+            $nested = Join-Path $folder.Text 'PenGrab'
+            if ((Get-InstallDestination -Destination $nested -Preflight).Version) {
+                $folder.Tag = $nested
+                $status.Text = 'PenGrab is in the PenGrab subfolder. Use Browse to select it.'
+            } else {
+                $status.Text = 'This folder contains other files. Use Browse to choose or create an empty folder.'
+            }
+        } elseif ($destination.Message) {
+            $status.Text = $destination.Message
+        } elseif ($destination.NeedsAccess) {
+            $status.Text = 'Windows may require administrator permission to inspect this folder.'
+        } else {
+            $status.Text = 'Ready to install in this folder.'
+        }
+    } catch {
+        $install.Enabled = $false
+        $status.Text = 'This folder could not be checked. Use Browse to choose another folder.'
+    }
+    if ($ShowError -and -not $install.Enabled) {
+        $detail = $folder.Text + [Environment]::NewLine + [Environment]::NewLine + $status.Text
+        [void][Windows.Forms.MessageBox]::Show($form, $detail, 'Invalid installation folder', 'OK', 'Error')
+    }
+}
+
 $browse.Add_Click({
     $picker = New-Object Windows.Forms.FolderBrowserDialog
     try {
         $picker.Description = 'Choose or create the folder for PenGrab.'
-        $start = $folder.Text
+        $start = if ($folder.Tag) { [string]$folder.Tag } else { $folder.Text }
         while ($start -and -not [IO.Directory]::Exists($start)) {
             $start = [IO.Path]::GetDirectoryName($start)
         }
         if ($start) { $picker.SelectedPath = $start }
         if ($picker.ShowDialog($form) -eq [Windows.Forms.DialogResult]::OK) {
             $folder.Text = $picker.SelectedPath
+            Update-DestinationStatus -ShowError
         }
     } finally { $picker.Dispose() }
+})
+$install.Add_Click({
+    Update-DestinationStatus -ShowError
+    if ($install.Enabled) { $form.DialogResult = 'OK' }
 })
 $form.Add_Shown({
     $form.Activate()
     if (@@BROWSE_FIRST@@) { $browse.PerformClick() }
+    else { Update-DestinationStatus -ShowError }
 })
 try {
+    Update-DestinationStatus
     if ($form.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { exit 7 }
     [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($folder.Text))
 } finally { $form.Dispose() }
 '@
+    $checks = @(
+        "function Read-InstalledVersion { ${function:Read-InstalledVersion} }"
+        "function Get-InstallDestination { ${function:Get-InstallDestination} }"
+    ) -join "`n"
     $defaultBytes = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($DefaultPath))
+    $chooser = $chooser.Replace('@@DESTINATION_CHECKS@@', $checks)
     $chooser = $chooser.Replace('@@DEFAULT_PATH@@', $defaultBytes).Replace('@@BROWSE_FIRST@@', [string][int][bool]$BrowseFirst)
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($chooser))
     $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -264,14 +321,37 @@ function Read-InstalledVersion {
     return $null
 }
 
+function Get-InstallDestination {
+    param([string] $Destination, [switch] $Preflight)
+    if ($Destination -eq [IO.Path]::GetPathRoot($Destination) -or -not (Split-Path -Parent $Destination)) {
+        return @{ Code = 2; Message = 'Choose a PenGrab subdirectory.' }
+    }
+    try {
+        if (-not (Test-Path -LiteralPath $Destination -ErrorAction Stop)) { return @{ Code = 0 } }
+        $record = Get-Item -LiteralPath $Destination -Force -ErrorAction Stop
+        if (-not $record.PSIsContainer -or ($record.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            return @{ Code = 4; Message = 'The destination must be a regular directory.' }
+        }
+        $installed = Read-InstalledVersion $Destination
+        if ($installed) { return @{ Code = 0; Version = $installed } }
+        if (Get-ChildItem -LiteralPath $Destination -Force -ErrorAction Stop | Select-Object -First 1) {
+            return @{ Code = 4; Occupied = $true; Message = 'Choose an empty directory or an existing PenGrab directory.' }
+        }
+        return @{ Code = 0 }
+    } catch [UnauthorizedAccessException] {
+        if (-not $Preflight) { throw }
+        return @{ Code = 0; NeedsAccess = $true }
+    }
+}
+
 function Invoke-PackageSelection {
-    param([string] $Folder)
+    param([string] $Folder, [switch] $Plan)
     $exe = Join-Path $Folder 'PenGrab.exe'
     $cli = @('--apply', $PackageAction.ToLowerInvariant(), '--non-interactive', '--json')
     foreach ($id in $ToolId) { $cli += @('--tool', $id) }
     foreach ($id in $CategoryId) { $cli += @('--category', $id) }
     if ($ToolInstallPath) { $cli += @('--location', $ToolInstallPath) }
-    if ($DryRun) { $cli += '--dry-run' }
+    if ($Plan) { $cli += '--dry-run' }
     $lines = & $exe @cli
     $code = $LASTEXITCODE
     $report.packages = ($lines -join "`n") | ConvertFrom-Json
@@ -301,26 +381,15 @@ function Install-FromStage {
 
 function Set-InstalledFolder {
     param([byte[]] $Bytes, [string] $Destination, [string] $ExpectedVersion)
+    $target = Get-InstallDestination $Destination
+    if ($target.Code) { Stop-PenGrab $target.Code $target.Message }
     $parent = Split-Path -Parent $Destination
-    if (-not $parent -or $Destination -eq [IO.Path]::GetPathRoot($Destination)) {
-        Stop-PenGrab 2 'Choose a PenGrab subdirectory.'
-    }
     $token = [Guid]::NewGuid().ToString('N')
     $replacement = Join-Path $parent ".pengrab-stage-$token"
     $staged = Join-Path $replacement 'PenGrab'
     $backup = Join-Path $parent ".pengrab-previous-$token"
     $moved = $false
     $committed = $false
-    if (Test-Path -LiteralPath $Destination) {
-        $record = Get-Item -LiteralPath $Destination
-        if (-not $record.PSIsContainer -or ($record.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            Stop-PenGrab 4 'The destination must be a regular directory.'
-        }
-        if (@(Get-ChildItem -LiteralPath $Destination -Force).Count -gt 0 -and
-            -not (Read-InstalledVersion $Destination)) {
-            Stop-PenGrab 4 'Choose an empty directory or an existing PenGrab directory.'
-        }
-    }
     [IO.Directory]::CreateDirectory($parent) | Out-Null
     try {
         [IO.Directory]::CreateDirectory($replacement) | Out-Null
@@ -347,31 +416,40 @@ function Set-InstalledFolder {
 }
 
 function Invoke-ElevatedInstall {
-    $sourceBytes = [Text.Encoding]::UTF8.GetBytes($installerText)
+    if ($PublicKeyPath) { Stop-PenGrab 4 'Elevation requires the release installer with its embedded public key.' }
+    # The elevated run is unattended. Omit the setup UI to stay within the Windows command-line limit.
+    $sourceAst = [ScriptBlock]::Create($installerText).Ast
+    $setup = $sourceAst.Find({
+        param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Select-InstallPath'
+    }, $false).Extent
+    $unattendedSource = $installerText.Remove($setup.StartOffset, $setup.EndOffset - $setup.StartOffset)
+    $payload = @{
+        Script = $unattendedSource
+        Parameters = @{
+            InstallPath = $InstallPath; Mode = $Mode; Version = $Version; ReleaseDirectory = $ReleaseDirectory
+            NonInteractive = $true; NoLaunch = $true
+        }
+    } | ConvertTo-Json -Compress
+    $sourceBytes = [Text.Encoding]::UTF8.GetBytes($payload)
     $memory = New-Object IO.MemoryStream
     $compressor = New-Object IO.Compression.GZipStream($memory, [IO.Compression.CompressionMode]::Compress, $true)
     try { $compressor.Write($sourceBytes, 0, $sourceBytes.Length) }
     finally { $compressor.Dispose() }
     $source = [Convert]::ToBase64String($memory.ToArray())
     $memory.Dispose()
-    $payload = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((@{
-        InstallPath = $InstallPath; Mode = $Mode; Version = $Version; ReleaseDirectory = $ReleaseDirectory
-        PublicKeyPath = $PublicKeyPath; NonInteractive = $true; NoLaunch = $true
-    } | ConvertTo-Json -Compress)))
-    if ($PublicKeyPath) { Stop-PenGrab 4 'Elevation requires the release installer with its embedded public key.' }
     $command = @'
 $m=New-Object IO.MemoryStream(,[Convert]::FromBase64String('__SOURCE__'))
 $z=New-Object IO.Compression.GZipStream($m,[IO.Compression.CompressionMode]::Decompress)
 $r=New-Object IO.StreamReader($z)
-$s=$r.ReadToEnd()
+$p=ConvertFrom-Json ($r.ReadToEnd())
 $r.Dispose()
-$p=ConvertFrom-Json ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('__ARGS__')))
 $a=@{}
-$p.PSObject.Properties | ForEach-Object { if ($_.Value) { $a[$_.Name]=$_.Value } }
-& ([ScriptBlock]::Create($s)) @a
+$p.Parameters.PSObject.Properties | ForEach-Object { if ($_.Value) { $a[$_.Name]=$_.Value } }
+& ([ScriptBlock]::Create($p.Script)) @a
 exit $LASTEXITCODE
 '@
-    $command = $command.Replace('__SOURCE__', $source).Replace('__ARGS__', $payload)
+    $command = $command.Replace('__SOURCE__', $source)
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     try {
@@ -380,7 +458,7 @@ exit $LASTEXITCODE
     } catch { Stop-PenGrab 4 'Elevation was declined or unavailable.' }
 }
 
-try {
+function Assert-InstallerArguments {
     if ($Version -and $Version -notmatch '^\d+\.\d+\.\d+$') { Stop-PenGrab 2 'Version requires major.minor.patch.' }
     if ($NonInteractive -and $Mode -eq 'Run' -and -not $selection -and -not $DryRun) {
         Stop-PenGrab 2 'Non-interactive Run requires ToolId or CategoryId.'
@@ -389,118 +467,158 @@ try {
     if ($ToolInstallPath -and -not $selection) { Stop-PenGrab 2 'ToolInstallPath requires a package selection.' }
     if ($Mode -eq 'Check' -and $selection) { Stop-PenGrab 2 'Check cannot execute a package selection.' }
     if ($Mode -eq 'Run' -and $InstallPath) { Stop-PenGrab 2 'Run stages PenGrab in a temporary directory.' }
-    $interactiveInstall = $Mode -eq 'Install' -and -not ($NonInteractive -or $DryRun -or $Confirmed)
-    $destinationConfirmed = $false
-    if ($ChoosePath -and (-not $interactiveInstall -or $InstallPath)) {
+    if ($ChoosePath -and ($Mode -ne 'Install' -or -not $allowPrompts -or $InstallPath)) {
         Stop-PenGrab 2 'ChoosePath requires interactive Install without InstallPath, DryRun or Confirmed.'
     }
-    if (-not $InstallPath) {
-        $InstallPath = Join-Path $env:LOCALAPPDATA 'Programs\PenGrab'
-        if ($interactiveInstall) {
-            $chosen = Select-InstallPath -DefaultPath $InstallPath -BrowseFirst:$ChoosePath
-            if ($chosen) {
-                $InstallPath = $chosen
-                $destinationConfirmed = $true
-            } else {
-                $enteredPath = (Read-Host "Install folder (absolute path, Enter for $InstallPath)").Trim()
-                if ($enteredPath) { $InstallPath = $enteredPath.Trim('"') }
-            }
-        }
-    }
-    $InstallPath = Resolve-AbsolutePath $InstallPath 'InstallPath'
-    if ($ReleaseDirectory) { $ReleaseDirectory = Resolve-AbsolutePath $ReleaseDirectory 'ReleaseDirectory' }
-    if ($PublicKeyPath) { $PublicKeyPath = Resolve-AbsolutePath $PublicKeyPath 'PublicKeyPath' }
-    if ($ToolInstallPath) { $ToolInstallPath = Resolve-AbsolutePath $ToolInstallPath 'ToolInstallPath' }
-    if ($ResultPath) { $verifiedResultPath = Resolve-AbsolutePath $ResultPath 'ResultPath' }
+}
 
-    if ($Mode -eq 'Packages') {
-        if (-not (Read-InstalledVersion $InstallPath)) { Stop-PenGrab 2 'Point InstallPath to a PenGrab folder.' }
-        if (-not $NonInteractive -and -not $DryRun -and -not $Confirmed) {
-            if ((Read-Host 'Apply the selected user-scope portable packages? [y/N]') -notmatch '^(y|yes|s|si)$') {
-                Stop-PenGrab 7 'Cancelled.'
-            }
+function Resolve-InstallTarget {
+    if ($InstallPath) {
+        return @{ Path = Resolve-AbsolutePath $InstallPath 'InstallPath'; Confirmed = $false }
+    }
+
+    $path = Join-Path $env:LOCALAPPDATA 'Programs\PenGrab'
+    if ($Mode -eq 'Install' -and $allowPrompts) {
+        $chosen = Select-InstallPath -DefaultPath $path -BrowseFirst:$ChoosePath
+        if ($chosen) {
+            return @{ Path = Resolve-AbsolutePath $chosen 'InstallPath'; Confirmed = $true }
         }
-        $script:resultCode = 0
-        Invoke-PackageSelection $InstallPath
-    } else {
-        $tempParent = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath
-        $work = Join-Path $tempParent ('PenGrab-release-' + [Guid]::NewGuid().ToString('N'))
+        $entered = (Read-Host "Install folder (absolute path, Enter for $path)").Trim()
+        if ($entered) { $path = $entered.Trim('"') }
+    }
+    return @{ Path = Resolve-AbsolutePath $path 'InstallPath'; Confirmed = $false }
+}
+
+function Assert-InstallTarget {
+    $target = Get-InstallDestination -Destination $InstallPath -Preflight
+    if ($target.Code) { Stop-PenGrab $target.Code $target.Message }
+    if ($NonInteractive -and $target.NeedsAccess) { Stop-PenGrab 4 'The chosen path requires elevation.' }
+    if ($Mode -eq 'Update' -and -not $target.Version) {
+        Stop-PenGrab 2 'Point InstallPath to an existing PenGrab installation.'
+    }
+    return $target
+}
+
+function Invoke-InstalledPackages {
+    if (-not (Read-InstalledVersion $InstallPath)) { Stop-PenGrab 2 'Point InstallPath to a PenGrab folder.' }
+    if ($allowPrompts -and
+        (Read-Host 'Apply the selected user-scope portable packages? [y/N]') -notmatch '^(y|yes|s|si)$') {
+        Stop-PenGrab 7 'Cancelled.'
+    }
+    $script:resultCode = 0
+    Invoke-PackageSelection $InstallPath -Plan:$DryRun
+}
+
+function Install-RequestedRelease {
+    param([byte[]] $Bytes, [string] $ReleaseVersion)
+    try {
+        Install-FromStage $Bytes $InstallPath $ReleaseVersion
+    } catch [UnauthorizedAccessException] {
+        if ($NonInteractive) { Stop-PenGrab 4 'The chosen path requires elevation.' }
+        if ((Read-Host 'The destination needs administrator permission. Continue with UAC? [y/N]') -notmatch '^(y|yes|s|si)$') {
+            Stop-PenGrab 4 'Elevation declined.'
+        }
+        $elevated = Invoke-ElevatedInstall
+        if ($elevated -ne 0) { Stop-PenGrab 4 "Elevated install returned $elevated." }
+    }
+}
+
+function Invoke-ReleaseOperation {
+    param([switch] $DestinationConfirmed, [switch] $InspectionDeferred)
+    $tempParent = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath
+    $work = Join-Path $tempParent ('PenGrab-release-' + [Guid]::NewGuid().ToString('N'))
+    $oldTls = [Net.ServicePointManager]::SecurityProtocol
+    try {
         [IO.Directory]::CreateDirectory($work) | Out-Null
         [Net.ServicePointManager]::SecurityProtocol = $oldTls -bor [Net.SecurityProtocolType]::Tls12
         $script:resultCode = 3
         $release = Read-Release $work
         $report.version = $release.version
-        $report.installedVersion = Read-InstalledVersion $InstallPath
+        $report.installedVersion = if (-not $InspectionDeferred) { Read-InstalledVersion $InstallPath }
         $update = $report.installedVersion -and ([version]$release.version -gt [version]$report.installedVersion)
         $report.updateAvailable = [bool]$update
+
         if ($Mode -eq 'Check') {
             $script:resultCode = 0
-        } elseif ($Mode -eq 'Update' -and -not $report.installedVersion) {
-            Stop-PenGrab 2 'Point InstallPath to an existing PenGrab installation.'
-        } elseif ($Mode -eq 'Update' -and -not $update -and -not $selection) {
-            $report.outcome = 'up_to_date'
-            $script:resultCode = 0
-        } else {
-            $archiveBytes = Read-VerifiedArchive $release $work
-            $bundle = $null
-            $script:resultCode = 5
-            if (-not ($DryRun -or $NonInteractive -or $Confirmed -or $destinationConfirmed) -and $Mode -ne 'Run') {
-                if ((Read-Host "Install PenGrab $($release.version) in $InstallPath? [y/N]") -notmatch '^(y|yes|s|si)$') {
-                    Stop-PenGrab 7 'Cancelled.'
-                }
-            }
-            if ($selection -or $Mode -eq 'Run') {
-                $bundle = Expand-VerifiedRelease $archiveBytes (Join-Path $work 'extract')
-            }
-            if ($selection) {
-                $wasDryRun = $DryRun
-                $DryRun = $true
-                try { Invoke-PackageSelection $bundle } finally { $DryRun = $wasDryRun }
-                if ($report.packages.outcome -ne 'planned') { Stop-PenGrab 2 'The package selection is invalid.' }
-            }
-            if ($DryRun) {
-                $report.outcome = 'planned'
-                $report.installPath = if ($Mode -ne 'Run') { $InstallPath } else { $null }
+            return
+        }
+        if ($Mode -eq 'Update') {
+            if (-not $report.installedVersion) { Stop-PenGrab 2 'Point InstallPath to an existing PenGrab installation.' }
+            if (-not $update -and -not $selection) {
+                $report.outcome = 'up_to_date'
                 $script:resultCode = 0
-            } else {
-                if ($WaitForProcessId) {
-                    $existing = Get-Process -Id $WaitForProcessId -ErrorAction SilentlyContinue
-                    if ($existing -and -not $existing.WaitForExit(15000)) { Stop-PenGrab 5 'PenGrab is still running.' }
-                }
-                $location = $bundle
-                if ($Mode -ne 'Run') {
-                    try {
-                        if ($Mode -ne 'Update' -or $update) { Install-FromStage $archiveBytes $InstallPath $release.version }
-                    } catch [UnauthorizedAccessException] {
-                        if ($NonInteractive) { Stop-PenGrab 4 'The chosen path requires elevation.' }
-                        if ((Read-Host 'The destination needs administrator permission. Continue with UAC? [y/N]') -notmatch '^(y|yes|s|si)$') {
-                            Stop-PenGrab 4 'Elevation declined.'
-                        }
-                        $elevated = Invoke-ElevatedInstall
-                        if ($elevated -ne 0) { Stop-PenGrab 4 "Elevated install returned $elevated." }
-                    }
-                    $location = $InstallPath
-                    $report.installPath = $location
-                }
-                $script:resultCode = 0
-                if ($selection) { Invoke-PackageSelection $location }
-                if (-not $NonInteractive -and -not $Json -and -not $NoLaunch) {
-                    if ($Mode -eq 'Run') {
-                        [IO.File]::WriteAllText((Join-Path $location 'config\temporary'), '')
-                    }
-                    $exe = Join-Path $location 'PenGrab.exe'
-                    & $exe
-                    if ($LASTEXITCODE -ne 0) { Stop-PenGrab 5 "PenGrab exited with status $LASTEXITCODE." }
-                }
+                return
             }
         }
+
+        $bytes = Read-VerifiedArchive $release $work
+        $script:resultCode = 5
+        if ($allowPrompts -and -not $DestinationConfirmed -and $Mode -ne 'Run' -and
+            (Read-Host "Install PenGrab $($release.version) in $InstallPath? [y/N]") -notmatch '^(y|yes|s|si)$') {
+            Stop-PenGrab 7 'Cancelled.'
+        }
+
+        $bundle = $null
+        if ($selection -or $Mode -eq 'Run') {
+            $bundle = Expand-VerifiedRelease $bytes (Join-Path $work 'extract')
+        }
+        if ($selection) {
+            Invoke-PackageSelection $bundle -Plan
+            if ($report.packages.outcome -ne 'planned') { Stop-PenGrab 2 'The package selection is invalid.' }
+        }
+        if ($DryRun) {
+            $report.outcome = 'planned'
+            $report.installPath = if ($Mode -ne 'Run') { $InstallPath }
+            $script:resultCode = 0
+            return
+        }
+
+        if ($WaitForProcessId) {
+            $existing = Get-Process -Id $WaitForProcessId -ErrorAction SilentlyContinue
+            if ($existing -and -not $existing.WaitForExit(15000)) { Stop-PenGrab 5 'PenGrab is still running.' }
+        }
+        $location = $bundle
+        if ($Mode -ne 'Run') {
+            if ($Mode -ne 'Update' -or $update) {
+                Install-RequestedRelease $bytes $release.version
+            }
+            $location = $InstallPath
+            $report.installPath = $location
+        }
+
+        $script:resultCode = 0
+        if ($selection) { Invoke-PackageSelection $location }
+        if ($NonInteractive -or $Json -or $NoLaunch) { return }
+        if ($Mode -eq 'Run') {
+            [IO.File]::WriteAllText((Join-Path $location 'config\temporary'), '')
+        }
+        $exe = Join-Path $location 'PenGrab.exe'
+        & $exe
+        if ($LASTEXITCODE -ne 0) { Stop-PenGrab 5 "PenGrab exited with status $LASTEXITCODE." }
+    } finally {
+        [Net.ServicePointManager]::SecurityProtocol = $oldTls
+        Remove-OwnDirectory $work $tempParent 'PenGrab-release-'
+    }
+}
+
+try {
+    Assert-InstallerArguments
+    if ($ResultPath) { $verifiedResultPath = Resolve-AbsolutePath $ResultPath 'ResultPath' }
+    if ($ReleaseDirectory) { $ReleaseDirectory = Resolve-AbsolutePath $ReleaseDirectory 'ReleaseDirectory' }
+    if ($PublicKeyPath) { $PublicKeyPath = Resolve-AbsolutePath $PublicKeyPath 'PublicKeyPath' }
+    if ($ToolInstallPath) { $ToolInstallPath = Resolve-AbsolutePath $ToolInstallPath 'ToolInstallPath' }
+    $destination = Resolve-InstallTarget
+    $InstallPath = $destination.Path
+
+    if ($Mode -eq 'Packages') {
+        Invoke-InstalledPackages
+    } else {
+        $target = if ($Mode -in 'Install','Update') { Assert-InstallTarget }
+        Invoke-ReleaseOperation -DestinationConfirmed:$destination.Confirmed -InspectionDeferred:([bool]$target.NeedsAccess)
     }
 } catch {
     $report.outcome = 'error'
     $report.message = $_.Exception.Message
-} finally {
-    [Net.ServicePointManager]::SecurityProtocol = $oldTls
-    if ($work) { Remove-OwnDirectory $work $tempParent 'PenGrab-release-' }
 }
 $report.exitCode = $script:resultCode
 $resultJson = $report | ConvertTo-Json -Depth 10 -Compress

@@ -40,6 +40,8 @@ Run this command in **Windows PowerShell 5.1** or **PowerShell 7** to install Pe
 
 The installation window shows the suggested folder, `%LOCALAPPDATA%\Programs\PenGrab`. Click **Install** to use it or **Browse** to choose or create another folder. **Cancel** closes setup. Pass `-InstallPath` to specify an absolute path or `-ChoosePath` to open the folder picker immediately.
 
+Setup shows whether the selected folder is ready or already contains PenGrab. If you select a folder with other files, dismiss the error dialog and use **Browse** to choose a dedicated PenGrab folder.
+
 ### 🪄 Run a temporary session
 
 ~~~powershell
@@ -48,7 +50,7 @@ The installation window shows the suggested folder, `%LOCALAPPDATA%\Programs\Pen
 
 The bootstrap starts from memory, extracts the application files to a temporary directory and removes them when the session ends.
 
-Both scripts verify the manifest signature and the ZIP's size and SHA-256. Review the scripts under [GitHub Releases](https://github.com/saturnus25/PenGrab/releases/latest) before running them. To use a signed bundle from disk, pass `-ReleaseDirectory` to the downloaded script.
+Both scripts verify the manifest signature and the ZIP's size and SHA-256. Review the scripts under [GitHub Releases](https://github.com/saturnus25/PenGrab/releases/latest) before running them. From a checkout, run `.\install.ps1` to install the latest signed release. To use a signed bundle from disk, pass `-ReleaseDirectory`.
 
 ## 🧭 What you can do
 

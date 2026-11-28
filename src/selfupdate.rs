@@ -1,3 +1,4 @@
+use crate::{config::write_json, process::background_command};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
@@ -57,6 +58,27 @@ impl Cache {
             State::Current
         }
     }
+
+    fn refresh(&mut self, folder: &Path) {
+        let report = command(folder)
+            .args(["-Mode", "Check"])
+            .output()
+            .ok()
+            .and_then(|output| serde_json::from_slice::<Check>(&output.stdout).ok());
+        let interval = report
+            .as_ref()
+            .and_then(|report| report.retry_after_seconds)
+            .unwrap_or_default()
+            .max(CHECK_INTERVAL);
+        if let Some(report) = report
+            && report.exit_code == 0
+        {
+            self.version = report
+                .version
+                .filter(|version| parse_version(version).is_some());
+        }
+        self.next_check = unix_now().saturating_add(interval);
+    }
 }
 
 fn parse_version(text: &str) -> Option<[u32; 3]> {
@@ -95,29 +117,8 @@ fn check(folder: &Path, cache_path: &Path) -> State {
     };
     cache = Cache::read(cache_path);
     if unix_now() >= cache.next_check {
-        let report = command(folder)
-            .args(["-Mode", "Check"])
-            .output()
-            .ok()
-            .and_then(|output| serde_json::from_slice::<Check>(&output.stdout).ok());
-        let interval = report
-            .as_ref()
-            .and_then(|report| report.retry_after_seconds)
-            .unwrap_or(CHECK_INTERVAL)
-            .max(CHECK_INTERVAL);
-        if let Some(report) = report
-            && report.exit_code == 0
-        {
-            cache.version = report
-                .version
-                .filter(|version| parse_version(version).is_some());
-        }
-        cache.next_check = unix_now().saturating_add(interval);
-        if let Ok(mut file) = tempfile::NamedTempFile::new_in(folder.join("config"))
-            && serde_json::to_writer(&mut file, &cache).is_ok()
-        {
-            let _ = file.persist(cache_path);
-        }
+        cache.refresh(folder);
+        let _ = write_json(cache_path, &cache);
     }
     drop(guard);
     let _ = fs::remove_file(lock);
@@ -192,7 +193,7 @@ fn command(folder: &Path) -> Command {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
         .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    let mut command = Command::new(shell);
+    let mut command = background_command(shell);
     command
         .args(["-NoProfile", "-File"])
         .arg(folder.join("install.ps1"))
@@ -201,10 +202,5 @@ fn command(folder: &Path) -> Command {
         .args(["-NonInteractive", "-Json", "-NoLaunch"])
         .current_dir(folder.parent().unwrap_or(folder))
         .stdin(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
     command
 }

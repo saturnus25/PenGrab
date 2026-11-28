@@ -35,11 +35,10 @@ try {
     $config = Join-Path $bundle 'config'
     [IO.Directory]::CreateDirectory($config) | Out-Null
     Copy-Item -LiteralPath (Join-Path $targetDir "$target/release/pengrab.exe") -Destination (Join-Path $bundle 'PenGrab.exe')
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PenGrab.bat') -Destination $bundle
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'data') -Destination $bundle -Recurse
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'docs/NonInteractive.md') -Destination $bundle
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE') -Destination $bundle
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.md') -Destination $bundle
+    $portableFiles = @('PenGrab.bat', 'data', 'docs/NonInteractive.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md')
+    foreach ($file in $portableFiles) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $bundle -Recurse
+    }
     if ($InstallerScript) {
         Copy-Item -LiteralPath $InstallerScript -Destination (Join-Path $bundle 'install.ps1')
         [IO.File]::WriteAllText((Join-Path $config 'release-version'), $version)
