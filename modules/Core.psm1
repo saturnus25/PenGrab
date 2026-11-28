@@ -136,7 +136,7 @@ function Find-PenGrabTool {
     foreach ($tool in $Catalog) {
         $category = Get-PenGrabCategoryLabel $tool.category $Text
         $description = Get-PenGrabToolDescription -Tool $tool -Language $Language
-        $fields = @($tool.name, $tool.category, $category, $tool.wingetId, $description) -join ' '
+        $fields = @($tool.name, $tool.category, $category, (Get-PenGrabPackageId $tool), $description) -join ' '
         if ($comparison.IndexOf($fields, $queryText, $options) -ge 0) { $tool }
     }
 }
@@ -158,10 +158,16 @@ function Get-PenGrabPublisherUrl {
     }
 }
 
+function Get-PenGrabPackageId {
+    param($Tool)
+    $property = $Tool.PSObject.Properties['wingetId']
+    if ($property -and $property.Value) { return [string]$property.Value }
+}
+
 function Format-PenGrabToolSummary {
     param($Tool, [hashtable]$Text)
 
-    $package = $Tool.wingetId
+    $package = Get-PenGrabPackageId $Tool
     if (-not $package) { $package = Get-PenGrabPublisherUrl $Tool }
     if (-not $package) { $package = $Text.NoWinGetPackage }
     $category = Get-PenGrabCategoryLabel $Tool.category $Text
@@ -182,5 +188,5 @@ function Format-PenGrabDiagnostic {
 
 Export-ModuleMember -Function Import-PenGrabCatalog, Import-PenGrabText, Get-PenGrabLanguage,
     Save-PenGrabLanguage, Get-PenGrabToolDescription, Find-PenGrabTool, Format-PenGrabToolSummary,
-    Get-PenGrabPublisherUrl,
+    Get-PenGrabPublisherUrl, Get-PenGrabPackageId,
     Format-PenGrabDiagnostic, Get-PenGrabCategoryLabel

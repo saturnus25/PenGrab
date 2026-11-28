@@ -30,8 +30,9 @@ function Get-PenGrabToolBody {
     ''
     '{0}: {1}' -f $text.Category, (Get-PenGrabCategoryLabel $Tool.category $text)
     $publisher = Get-PenGrabPublisherUrl $Tool
-    if ($Tool.wingetId) {
-        'WinGet: {0}' -f $Tool.wingetId
+    $package = Get-PenGrabPackageId $Tool
+    if ($package) {
+        'WinGet: {0}' -f $package
         if ($Full) { $text.PackageVerified }
     }
     elseif (-not $publisher) {
